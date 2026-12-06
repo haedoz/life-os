@@ -23,8 +23,11 @@ function taskOrder(a,b){
  return Number(!!a.done)-Number(!!b.done)||rank(a)-rank(b)||
  (a.remind||'99:99').localeCompare(b.remind||'99:99');
 }
-function quickForm(category){
- return '<form class="quick-entry" data-category="'+esc(category)+'"><input name="title" aria-label="'+esc(category)+' 할 일" placeholder="할 일 입력 후 Enter" maxlength="160" required><button aria-label="추가">＋</button></form>';
+function quickForm(category,list=[]){
+ return '<div class="quick-group"><div class="quick-rows">'+(list.length?rows('tasks',list):'')+'</div>'+
+  '<form class="quick-entry" data-category="'+esc(category)+'"><span aria-hidden="true">＋</span>'+
+  '<input name="title" aria-label="'+esc(category)+' 할 일" placeholder="새로운 할 일" enterkeyhint="done" maxlength="160" required>'+
+  '<button type="submit" aria-label="할 일 추가">↑</button>'+button('···','quick-details','','aria-label="할 일 세부 설정"')+'</form></div>';
 }
 const goods={glasses:['동그란 안경',15],scarf:['라벤더 목도리',25],sparkle:['별빛 이펙트',35]};
 function balance(){
@@ -112,7 +115,7 @@ function taskPage(){
  const empty=taskFilter==='done'?'<p class="muted">완료한 할 일이 없어요.</p>':quickForm('개인');
  return '<div class="segmented">'+filters+'</div>'+
   ([...groups].map(([category,list])=>card('<span class="category">'+esc(category)+'</span>',
-   rows('tasks',list)+(taskFilter==='done'?'':quickForm(category)))).join('')||card('할 일',empty));
+   taskFilter==='done'?rows('tasks',list):quickForm(category,list))).join('')||card('할 일',empty));
 }
 function journalPage(){
  const entries=[...state.log].sort((a,b)=>String(b.date).localeCompare(String(a.date)));
@@ -157,15 +160,15 @@ function home(){
   groups.get(name).push(item);
  }
  const tasks=[...groups].map(([name,list])=>card(
-  '<span class="category">'+esc(name)+'</span>',rows('tasks',list)+quickForm(name),
+  '<span class="category">'+esc(name)+'</span>',quickForm(name,list),
   button('+','quick',name,'aria-label="'+esc(name)+' 할 일 추가"')
  )).join('')||card('<span class="category">개인</span>',quickForm('개인'),
   button('+','quick','개인','aria-label="개인 할 일 추가"'));
  return '<section class="date-heading"><div><h1>'+new Intl.DateTimeFormat('ko',{month:'long',day:'numeric',weekday:'long'}).format(selected)+'</h1>'+
-  '<p class="muted">할 일 '+done+' / '+items.length+' 완료</p></div><div class="actions">'+
+  '<p class="muted" id="home-task-count">할 일 '+done+' / '+items.length+' 완료</p></div><div class="actions">'+
   button('‹','home-week','-1','aria-label="이전 주"')+button('오늘','home-today')+button('›','home-week','1','aria-label="다음 주"')+'</div></section>'+
   '<div class="week-strip">'+strip+'</div>'+
-  '<section class="pet-card">'+pet()+'<div class="pet-details"><h2>나의 블롭</h2>'+growth()+'</div></section>'+
+  '<section class="pet-card compact-pet">'+pet()+'<div class="pet-details"><h2>나의 블롭</h2>'+growth()+'</div></section>'+
   card(day===today()?'오늘 일정':'선택한 날 일정',rows('events',state.events.filter(x=>x.date===day).sort((a,b)=>a.time.localeCompare(b.time)).map(x=>({...x,title:[x.time,x.title].filter(Boolean).join(' · ')}))),button('+','add','events','aria-label="일정 추가"'))+
   '<div class="section-title"><h2>할 일</h2>'+button('전체 보기','page','tasks')+'</div>'+tasks+
   card('루틴',routineGrid(),button('+','add','routine','aria-label="루틴 추가"'))+
@@ -208,27 +211,44 @@ function render(){
  $('#app').innerHTML=html;
  if(page==='home')paintTime()
 }
-const field=(name,label,type='text',value='')=>'<label class="field">'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+(name==='title'?'required maxlength="160"':'')+'></label>';
+const field=(name,label,type='text',value='',attributes='')=>'<label class="field">'+label+
+ '<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+attributes+'></label>';
 function editor(kind,id,preset){
  const item=state[kind].find(x=>x.id===id)||preset||{};
+ const journal=kind==='log';
  edit={kind,id};
- $('#form-title').textContent=names[kind]+(id?' 편집':' 추가');
+ $('#form-title').textContent=journal?'일기':names[kind]+(id?' 편집':' 추가');
  $('#form-error').textContent='';
- $('#fields').innerHTML=field('title','제목','text',item.title)+
- (kind==='tasks'?field('category','분류','text',item.category)+field('date','마감일','date',item.date)+field('remind','시간 알림','time',item.remind)+'<label class="field">우선순위<select name="priority"><option value="normal">보통</option><option value="high" '+(item.priority==='high'?'selected':'')+'>높음</option></select></label>':'')+
- (kind==='events'?field('date','날짜','date',item.date||dateKey(selected))+field('time','시간','time',item.time):'')+
- (kind==='log'?field('date','날짜','date',item.date||dateKey(selected))+'<label class="field">오늘의 기분<select name="mood"><option value="">선택 안 함</option>'+Object.entries(moods).map(([id,label])=>'<option value="'+id+'" '+(item.mood===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+field('tag','태그','text',item.tag)+'<label class="field">내용<textarea name="body" rows="6">'+esc(item.body)+'</textarea></label>':'')+
- (id?button('삭제','delete'):'');
- $('#editor').classList.toggle('journal-editor',kind==='log');
+ const titleLabel=journal?'제목 (선택)':'제목';
+ const titleField=field('title',titleLabel,'text',item.title,'maxlength="160" '+(journal?'placeholder="제목"':'required placeholder="'+names[kind]+' 제목"'));
+ const options=kind==='tasks'?'<div class="editor-options">'+field('category','분류','text',item.category,'placeholder="개인"')+
+  field('date','날짜','date',item.date)+field('remind','시간 알림','time',item.remind)+
+  '<label class="field">우선순위<select name="priority"><option value="normal">보통</option><option value="high" '+(item.priority==='high'?'selected':'')+'>높음</option></select></label></div>'+
+  '<label class="field editor-note">메모<textarea name="note" rows="3" placeholder="메모 추가">'+esc(item.note)+'</textarea></label>':
+  kind==='events'?'<div class="editor-options">'+field('date','날짜','date',item.date||dateKey(selected),'required')+field('time','시간','time',item.time)+'</div>':'';
+ const journalFields='<div class="journal-tools">'+field('date','날짜','date',item.date||dateKey(selected),'required')+
+  '<label class="field">기분<select name="mood"><option value="">선택 안 함</option>'+
+  Object.entries(moods).map(([key,label])=>'<option value="'+key+'" '+(item.mood===key?'selected':'')+'>'+label+'</option>').join('')+
+  '</select></label></div>'+titleField+'<label class="field journal-body"><span>내용</span><textarea name="body" rows="10" placeholder="오늘을 기록해 보세요">'+esc(item.body)+'</textarea></label>'+
+  field('tag','태그','text',item.tag,'placeholder="태그 추가"');
+ $('#fields').innerHTML=(journal?journalFields:titleField+options)+(id?button('삭제','delete','','class="delete-entry"'):'');
+ $('#editor').classList.toggle('journal-editor',journal);
  $('#editor').showModal();
+ if(journal)$('#fields textarea').focus();
+ else $('#fields input[name="title"]').focus();
 }
 $('#cancel').onclick=()=>$('#editor').close();
 $('#entry-form').onsubmit=e=>{
  e.preventDefault();
  const fields=Object.fromEntries(new FormData(e.target));
  fields.title=fields.title.trim();
- if(!fields.title){$('#form-error').textContent='제목을 입력해 주세요.';return}
  const {kind,id}=edit;
+ if(kind==='log'){
+  fields.body=fields.body.trim();
+  if(!fields.title&&!fields.body){$('#form-error').textContent='제목이나 내용을 입력해 주세요.';return}
+  if(!fields.title)fields.title=Array.from(fields.body.split(/\r?\n/)[0]).slice(0,44).join('');
+ }else if(!fields.title){$('#form-error').textContent='제목을 입력해 주세요.';return}
+ if(kind==='tasks')fields.category=fields.category.trim()||'개인';
  if(kind==='tasks'&&fields.remind&&!fields.date){$('#form-error').textContent='시간 알림을 받으려면 날짜를 선택해 주세요.';return}
  if(kind==='events'&&!fields.date){$('#form-error').textContent='날짜를 선택해 주세요.';return}
  const existing=state[kind].find(x=>x.id===id);
@@ -261,6 +281,10 @@ document.addEventListener('click',e=>{
   if(item.days.includes(value))item.days=item.days.filter(d=>d!==value);
   else{item.days.push(value);reward('routine',item,value)}
   save();render();
+ }
+ if(action==='quick-details'){
+  const form=target.form;
+  editor('tasks',undefined,{title:form.elements.title.value,category:form.dataset.category,date:location.hash==='#tasks'?today():dateKey(selected)});
  }
  if(action==='quick')editor('tasks',undefined,{category:value,date:dateKey(selected)});
  if(action==='home-date'){selected=new Date(value+'T00:00');month=new Date(selected);render()}
@@ -295,8 +319,17 @@ document.addEventListener('submit',e=>{
  const date=location.hash==='#tasks'?today():dateKey(selected);
  state.tasks.push({id:crypto.randomUUID(),title,category,date,done:null});
  if(!save())return;
- render();
- [...document.querySelectorAll('.quick-entry')].find(el=>el.dataset.category===category)?.elements.title.focus();
+ const onTasks=location.hash==='#tasks';
+ const visible=state.tasks.filter(x=>(x.category||'개인')===category&&
+  (onTasks?(taskFilter!=='open'||!x.done):x.date===date||(!x.date&&date===today())));
+ form.closest('.quick-group').querySelector('.quick-rows').innerHTML=rows('tasks',visible);
+ form.reset();
+ form.elements.title.focus();
+ const count=$('#home-task-count');
+ if(count){
+  const all=state.tasks.filter(x=>x.date===date||(!x.date&&date===today()));
+  count.textContent='할 일 '+all.filter(x=>x.done).length+' / '+all.length+' 완료';
+ }
 });
 function checkReminders(){
  const now=new Date(), day=dateKey(now), time=now.toTimeString().slice(0,5);
