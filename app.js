@@ -2,7 +2,7 @@
 const pages={home:['⌂','홈'],calendar:['▦','캘린더'],tasks:['☑','할 일'],routine:['⟳','루틴'],log:['▤','기록'],growth:['▥','성장'],settings:['⚙','설정']};
 const $=selector=>document.querySelector(selector);
 const key='life-os-web.v1';
-const initial={tasks:[],routine:[],events:[],log:[],accent:'lime',theme:'dark',rewards:{}};
+const initial={tasks:[],routine:[],events:[],log:[],accent:'lime',theme:'light',rewards:{}};
 function load(){try{return {...initial,...JSON.parse(localStorage.getItem(key)||'{}')}}catch{return structuredClone(initial)}}
 let state=load(),selected=new Date(),month=new Date(),edit=null, mode='focus',remaining=1500,deadline=0;
 const dateKey=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
@@ -25,7 +25,9 @@ function calendar(small=false){
  for(let day=start;day<=Math.min(max,small?start+13:max);day++){
   const date=dateKey(new Date(first.getFullYear(),first.getMonth(),day));
   const classes=[date===dateKey(selected)?'active':'',state.events.some(x=>x.date===date)?'marked':''].join(' ');
-  cells+=button(day,'date',date,'class="'+classes+'" aria-label="'+date+'"');
+  const entries=state.events.filter(x=>x.date===date);
+  const preview=small?'':entries.slice(0,2).map(x=>'<span class="event-label">'+esc(x.title)+'</span>').join('')+(entries.length>2?'<span class="event-more">+'+(entries.length-2)+'</span>':'');
+  cells+=button('<strong>'+day+'</strong>'+preview,'date',date,'class="'+classes+'" aria-label="'+date+'"');
  }
  return '<div class="calendar">'+[...'일월화수목금토'].map(d=>'<span>'+d+'</span>').join('')+cells+'</div>';
 }
@@ -62,14 +64,36 @@ function stats(){
  Object.entries(names).map(([kind,label])=>'<p>'+label+' · '+records.filter(x=>x.kind===kind).length+'회</p>').join('');
 }
 function home(){
- const tasks=state.tasks.filter(x=>!x.date||x.date<=today()),done=tasks.filter(x=>x.done).length;
- return '<section class="hero"><canvas width="164" height="84" aria-hidden="true"></canvas><div><h1>오늘도 한 걸음.</h1><p>'+esc(new Intl.DateTimeFormat('ko',{dateStyle:'full'}).format(new Date()))+' ▂</p></div></section><div class="grid">'+
- card('☑ 오늘 할 일 <small>'+done+'/'+tasks.length+'</small>',rows('tasks',tasks.slice(0,4))+'<progress value="'+done+'" max="'+Math.max(1,tasks.length)+'" aria-label="할 일 진행률"></progress>',button('+','add','tasks','aria-label="할 일 추가"'))+
- card('▦ '+month.getFullYear()+'년 '+(month.getMonth()+1)+'월',calendar(true),button('›','page','calendar','aria-label="캘린더 열기"'))+
- card('⟳ 루틴',rows('routine',state.routine.slice(0,3)),button('+','add','routine','aria-label="루틴 추가"'))+
- card('▤ 메모',state.log.length?state.log.slice(0,3).map(x=>'<div class="row">· '+esc(x.title)+'</div>').join(''):'<p class="muted">오늘의 한 줄을 남겨요.</p>',button('+','add','log','aria-label="메모 추가"'))+
- card('›_ 집중 모드','<div class="timer" id="timer"></div><div class="actions">'+button(deadline?'일시 정지':'시작','timer')+button('초기화','reset')+button(mode==='focus'?'휴식':'집중','mode')+'</div>')+
- card('▥ 오늘의 성장',growth(),button('›','page','growth','aria-label="성장 열기"'))+'</div>';
+ const day=dateKey(selected);
+ const items=state.tasks.filter(x=>x.date===day||(!x.date&&day===today()));
+ const done=items.filter(x=>x.done).length;
+ const start=new Date(selected);start.setDate(start.getDate()-start.getDay());
+ const strip=Array.from({length:7},(_,i)=>{
+  const d=new Date(start);d.setDate(start.getDate()+i);
+  return button('<span>'+[...'일월화수목금토'][i]+'</span><strong>'+d.getDate()+'</strong>','home-date',dateKey(d),
+    'aria-pressed="'+(dateKey(d)===day)+'" aria-label="'+dateKey(d)+'"');
+ }).join('');
+ const groups=new Map();
+ for(const item of items){
+  const name=item.category||'개인';
+  if(!groups.has(name))groups.set(name,[]);
+  groups.get(name).push(item);
+ }
+ const tasks=[...groups].map(([name,list])=>card(
+  '<span class="category">'+esc(name)+'</span>',rows('tasks',list),
+  button('+','quick',name,'aria-label="'+esc(name)+' 할 일 추가"')
+ )).join('')||card('<span class="category">개인</span>','<p class="muted">이날 등록한 할 일이 없어요.</p>',
+  button('+','quick','개인','aria-label="개인 할 일 추가"'));
+ return '<section class="date-heading"><div><h1>'+new Intl.DateTimeFormat('ko',{month:'long',day:'numeric',weekday:'long'}).format(selected)+'</h1>'+
+  '<p class="muted">할 일 '+done+' / '+items.length+' 완료</p></div><div class="actions">'+
+  button('‹','home-week','-1','aria-label="이전 주"')+button('오늘','home-today')+button('›','home-week','1','aria-label="다음 주"')+'</div></section>'+
+  '<div class="week-strip">'+strip+'</div>'+tasks+
+  '<div class="section-title"><h2>루틴</h2>'+button('전체 보기','page','routine')+'</div>'+
+  card('오늘의 루틴',rows('routine',state.routine.slice(0,3)),button('+','add','routine','aria-label="루틴 추가"'))+
+  '<div class="section-title"><h2>오늘의 기록</h2>'+button('기록 열기','page','log')+'</div>'+
+  card('일기',state.log.filter(x=>x.date===day).map(x=>'<p>'+esc(x.title)+'</p>').join('')||'<p class="muted">이날 남긴 기록이 없어요.</p>',button('+','add','log','aria-label="기록 추가"'))+
+  '<div class="grid">'+card('집중 모드','<div class="timer" id="timer"></div><div class="actions">'+button(deadline?'일시 정지':'시작','timer')+button('초기화','reset')+button(mode==='focus'?'휴식':'집중','mode')+'</div>')+
+  card('나의 성장',growth(),button('열기','page','growth'))+'</div>';
 }
 function render(){
  let page=location.hash.slice(1);if(!Object.hasOwn(pages,page))page='home';
@@ -93,19 +117,20 @@ function render(){
   html=title('루틴',add('routine'))+card('오늘 '+state.routine.filter(x=>x.days.includes(today())).length+'/'+state.routine.length,rows('routine',state.routine))+
    card('최근 7일',Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);return '<p>'+dateKey(d)+' · '+state.routine.filter(x=>x.days.includes(dateKey(d))).length+'회</p>'}).join(''));
  }else if(page==='log'){
-  html=title('기록',add('log'))+(state.log.map(x=>card(esc(x.title),'<small>'+esc(x.date)+(x.tag?' · '+esc(x.tag):'')+'</small><p class="paper">'+esc(x.body)+'</p>',button('편집','edit','log:'+x.id))).join('')||card('일기와 메모','<p class="muted">첫 기록을 남겨 보세요.</p>'));
+  html=title('일기',add('log'))+(state.log.map(x=>card(esc(x.title),'<small>'+esc(x.date)+(x.tag?' · '+esc(x.tag):'')+'</small><p class="paper">'+esc(x.body)+'</p>',button('편집','edit','log:'+x.id))).join('')||card('일기와 메모','<p class="muted">첫 기록을 남겨 보세요.</p>'));
  }else if(page==='growth'){
   html=title('성장')+card('시스템 코어',growth())+card('활동 통계',stats())+card('최근 28일 활동','<div class="heat">'+Array.from({length:28},(_,i)=>{const d=new Date();d.setDate(d.getDate()-27+i);const k=dateKey(d),on=state.tasks.some(x=>x.done===k)||state.routine.some(x=>x.days.includes(k))||state.log.some(x=>x.date===k);return '<i class="'+(on?'filled':'')+'" title="'+k+(on?' · 활동 있음':' · 활동 없음')+'"></i>'}).join('')+'</div>');
  }else{
   html=title('설정')+card('화면 모드',button('라이트','theme','light','aria-pressed="'+(state.theme==='light')+'"')+' '+button('다크','theme','dark','aria-pressed="'+(state.theme==='dark')+'"'))+card('컬러 테마','<label class="field">강조색<select id="accent">'+Object.keys(accent).map(x=>'<option '+(state.accent===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label>')+
   card('백업','<p>기록은 이 브라우저에 저장돼요.</p><div class="actions">'+button('백업 다운로드','export')+'<label class="field">백업 불러오기 <input type="file" id="import" accept="application/json,.json"></label></div>')+card('GitHub 비공개 백업',cloudForm());
  }
+ $('#app').dataset.page=page;
  $('#app').innerHTML=html;
- if(page==='home'){paintDesk();paintTime()}
+ if(page==='home')paintTime()
 }
 const field=(name,label,type='text',value='')=>'<label class="field">'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+(name==='title'?'required maxlength="160"':'')+'></label>';
-function editor(kind,id){
- const item=state[kind].find(x=>x.id===id)||{};
+function editor(kind,id,preset){
+ const item=state[kind].find(x=>x.id===id)||preset||{};
  edit={kind,id};
  $('#form-title').textContent=names[kind]+(id?' 편집':' 추가');
  $('#form-error').textContent='';
@@ -139,6 +164,10 @@ document.addEventListener('click',e=>{
  const {action,value}=target.dataset;
  if(action==='page')location.hash=value;
  if(action==='add')editor(value);
+ if(action==='quick')editor('tasks',undefined,{category:value,date:dateKey(selected)});
+ if(action==='home-date'){selected=new Date(value+'T00:00');month=new Date(selected);render()}
+ if(action==='home-today'){selected=new Date();month=new Date();render()}
+ if(action==='home-week'){selected.setDate(selected.getDate()+Number(value)*7);month=new Date(selected);render()}
  if(action==='edit')editor(...value.split(':'));
  if(action==='date'){selected=new Date(value+'T00:00');month=new Date(selected);if(location.hash!=='#calendar')location.hash='calendar';else render()}
  if(action==='view'){calendarView=value;render()}
@@ -220,14 +249,6 @@ async function runCloud(direction){
   }
  }catch(error){status.textContent=error.message||'GitHub 연결을 확인해 주세요.'}
  finally{cloudBusy=false}
-}
-function paintDesk(){
- const c=$('.hero canvas').getContext('2d');
- const r=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h)};
- r(8,77,156,3,'#544d3a');r(128,20,3,58,'#9d7b57');r(109,15,19,4,'#9d7b57');r(107,19,5,13,'#d09959');r(112,21,12,10,'#ebae67');r(115,23,6,6,'#fff0a6');
- [[82,13],[68,30],[148,43],[100,46],[139,12]].forEach(([x,y])=>r(x,y,2,2,'#e6c77e'));
- const cat=['..xx.....xx.......','.x++x...x++x......','.x++xxxxx++x......','x+++++++++++x.....','x++#+++++#++xxx...','x++++#+++++++++x..','.x++++++++++++++x.','..xxxxxxxxxxxxxxx.'];
- cat.forEach((row,y)=>[...row].forEach((p,x)=>{if(p!=='.')r(45+x*4,44+y*4,4,4,p==='x'?'#ede0b6':p==='+'?'#bb9c76':'#363426')}));
 }
 addEventListener('hashchange',render);
 render();
