@@ -2,7 +2,7 @@
 const pages={home:['⌂','홈'],calendar:['▦','캘린더'],tasks:['☑','할 일'],routine:['⟳','루틴'],log:['▤','기록'],growth:['▥','성장'],settings:['⚙','설정']};
 const $=selector=>document.querySelector(selector);
 const key='life-os-web.v1';
-const initial={tasks:[],routine:[],events:[],log:[],accent:'lime'};
+const initial={tasks:[],routine:[],events:[],log:[],accent:'lime',theme:'dark',rewards:{}};
 function load(){try{return {...initial,...JSON.parse(localStorage.getItem(key)||'{}')}}catch{return structuredClone(initial)}}
 let state=load(),selected=new Date(),month=new Date(),edit=null, mode='focus',remaining=1500,deadline=0;
 const dateKey=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
@@ -15,7 +15,7 @@ function button(label,action,value='',extra=''){return '<button type="button" da
 function card(title,body,action=''){return '<section class="card"><h2><span>'+title+'</span>'+action+'</h2>'+body+'</section>'}
 function rows(kind,list){return list.length?list.map(x=>{
  const done=kind==='routine'?x.days.includes(today()):!!x.done;
- return '<div class="row">'+(kind==='tasks'||kind==='routine'?'<input type="checkbox" aria-label="'+esc(x.title)+' 완료" data-check="'+kind+'" data-id="'+x.id+'" '+(done?'checked':'')+'>':'')+
+ return '<div class="row">'+(kind==='tasks'||kind==='routine'||kind==='events'?'<input type="checkbox" aria-label="'+esc(x.title)+' 완료" data-check="'+kind+'" data-id="'+x.id+'" '+(done?'checked':'')+'>':'')+
  '<span class="'+(done?'done':'')+'">'+esc(x.title)+'</span>'+button('⋯','edit',kind+':'+x.id,'class="end" aria-label="편집"')+'</div>';
  }).join(''):'<p class="muted">아직 등록된 항목이 없어요.</p>'}
 function calendar(small=false){
@@ -29,7 +29,38 @@ function calendar(small=false){
  }
  return '<div class="calendar">'+[...'일월화수목금토'].map(d=>'<span>'+d+'</span>').join('')+cells+'</div>';
 }
-function growth(){const xp=state.tasks.filter(x=>x.done).length*10+state.routine.reduce((n,x)=>n+x.days.length*5,0);return '<p class="growth">Lv.'+(1+Math.floor(xp/100))+'</p><progress value="'+xp%100+'" max="100" aria-label="성장 진행률"></progress><small>'+xp%100+' / 100 XP</small>'}
+function reward(kind,item,day=today()){
+ const id=kind+':'+item.id+(kind==='routine'?':'+day:'');
+ if(!Object.hasOwn(state.rewards,id)){
+  const amounts={tasks:[10,3],routine:[8,2],events:[10,3],log:[15,5]}[kind];
+  state.rewards[id]={kind,day,xp:amounts[0],gold:amounts[1]};
+ }
+}
+function growth(){
+ const rewards=Object.values(state.rewards);
+ const xp=rewards.reduce((n,x)=>n+x.xp,0),gold=rewards.reduce((n,x)=>n+x.gold,0);
+ return '<p class="growth">Lv.'+(1+Math.floor(xp/100))+' · '+gold+' 골드</p><progress value="'+xp%100+'" max="100" aria-label="성장 진행률"></progress><small>'+xp%100+' / 100 XP</small>';
+}
+let calendarView='month',statsPeriod=7;
+function calendarBody(){
+ if(calendarView==='month')return calendar();
+ const start=new Date(selected);start.setDate(start.getDate()-start.getDay());
+ const dates=calendarView==='day'?[selected]:Array.from({length:7},(_,i)=>{
+  const d=new Date(start);d.setDate(d.getDate()+i);return d;
+ });
+ return '<div class="week">'+dates.map(d=>{
+  const k=dateKey(d);
+  const entries=state.events.filter(x=>x.date===k).sort((a,b)=>a.time.localeCompare(b.time));
+  return card(esc(k),rows('events',entries.map(x=>({...x,title:[x.time,x.title].filter(Boolean).join(' · ')})))+
+   (state.tasks.some(x=>x.date===k)?rows('tasks',state.tasks.filter(x=>x.date===k)):''));
+ }).join('')+'</div>';
+}
+function stats(){
+ const end=new Date(),start=new Date(end);start.setDate(end.getDate()-statsPeriod+1);
+ const records=Object.values(state.rewards).filter(x=>x.day>=dateKey(start)&&x.day<=today());
+ return '<div class="actions">'+button('최근 7일','stats','7')+button('최근 30일','stats','30')+'</div><p>최근 '+statsPeriod+'일</p>'+
+ Object.entries(names).map(([kind,label])=>'<p>'+label+' · '+records.filter(x=>x.kind===kind).length+'회</p>').join('');
+}
 function home(){
  const tasks=state.tasks.filter(x=>!x.date||x.date<=today()),done=tasks.filter(x=>x.done).length;
  return '<section class="hero"><canvas width="164" height="84" aria-hidden="true"></canvas><div><h1>오늘도 한 걸음.</h1><p>'+esc(new Intl.DateTimeFormat('ko',{dateStyle:'full'}).format(new Date()))+' ▂</p></div></section><div class="grid">'+
@@ -48,24 +79,26 @@ function render(){
  const add=kind=>button('+ 추가','add',kind);
  const date=dateKey(selected);
  let html;
+ document.documentElement.dataset.theme=state.theme;
  if(page==='home')html=home();
  else if(page==='tasks'){
   const groups=Map.groupBy?Map.groupBy(state.tasks,x=>x.category||'미분류'):state.tasks.reduce((m,x)=>{const k=x.category||'미분류';if(!m.has(k))m.set(k,[]);m.get(k).push(x);return m},new Map());
   html=title('할 일',add('tasks'))+([...groups].map(([name,items])=>card(esc(name),rows('tasks',items))).join('')||card('할 일',rows('tasks',[])));
  }else if(page==='calendar'){
-  html=title('캘린더',add('events'))+card(month.getFullYear()+'년 '+(month.getMonth()+1)+'월',calendar(),button('‹','month','-1','aria-label="이전 달"')+button('›','month','1','aria-label="다음 달"'))+
-   card(date+' 일정',rows('events',state.events.filter(x=>x.date===date).sort((a,b)=>a.time.localeCompare(b.time)).map(x=>({...x,title:[x.time,x.title].filter(Boolean).join(' · ')}))) )+
-   card('이날 마감인 할 일',rows('tasks',state.tasks.filter(x=>x.date===date)));
+  html=title('캘린더',add('events'))+'<div class="actions">'+[['month','월'],['week','주'],['day','일']].map(([id,label])=>button(label,'view',id,'aria-pressed="'+(id===calendarView)+'"')).join('')+'</div>'+
+  card(calendarView==='month'?month.getFullYear()+'년 '+(month.getMonth()+1)+'월':date,calendarBody(),button('‹','month','-1','aria-label="이전"')+button('›','month','1','aria-label="다음"'))+
+  (calendarView==='month'?card(date+' 일정',rows('events',state.events.filter(x=>x.date===date).sort((a,b)=>a.time.localeCompare(b.time)).map(x=>({...x,title:[x.time,x.title].filter(Boolean).join(' · ')}))))+
+  card('이날 마감인 할 일',rows('tasks',state.tasks.filter(x=>x.date===date))):'');
  }else if(page==='routine'){
   html=title('루틴',add('routine'))+card('오늘 '+state.routine.filter(x=>x.days.includes(today())).length+'/'+state.routine.length,rows('routine',state.routine))+
    card('최근 7일',Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);return '<p>'+dateKey(d)+' · '+state.routine.filter(x=>x.days.includes(dateKey(d))).length+'회</p>'}).join(''));
  }else if(page==='log'){
   html=title('기록',add('log'))+(state.log.map(x=>card(esc(x.title),'<small>'+esc(x.date)+(x.tag?' · '+esc(x.tag):'')+'</small><p class="paper">'+esc(x.body)+'</p>',button('편집','edit','log:'+x.id))).join('')||card('일기와 메모','<p class="muted">첫 기록을 남겨 보세요.</p>'));
  }else if(page==='growth'){
-  html=title('성장')+card('시스템 코어',growth())+card('최근 28일 활동','<div class="heat">'+Array.from({length:28},(_,i)=>{const d=new Date();d.setDate(d.getDate()-27+i);const k=dateKey(d),on=state.tasks.some(x=>x.done===k)||state.routine.some(x=>x.days.includes(k))||state.log.some(x=>x.date===k);return '<i class="'+(on?'filled':'')+'" title="'+k+(on?' · 활동 있음':' · 활동 없음')+'"></i>'}).join('')+'</div>');
+  html=title('성장')+card('시스템 코어',growth())+card('활동 통계',stats())+card('최근 28일 활동','<div class="heat">'+Array.from({length:28},(_,i)=>{const d=new Date();d.setDate(d.getDate()-27+i);const k=dateKey(d),on=state.tasks.some(x=>x.done===k)||state.routine.some(x=>x.days.includes(k))||state.log.some(x=>x.date===k);return '<i class="'+(on?'filled':'')+'" title="'+k+(on?' · 활동 있음':' · 활동 없음')+'"></i>'}).join('')+'</div>');
  }else{
-  html=title('설정')+card('컬러 테마','<label class="field">강조색<select id="accent">'+Object.keys(accent).map(x=>'<option '+(state.accent===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label>')+
-  card('백업','<p>기록은 이 브라우저에 저장돼요.</p><div class="actions">'+button('백업 다운로드','export')+'<label class="field">백업 불러오기 <input type="file" id="import" accept="application/json,.json"></label></div>');
+  html=title('설정')+card('화면 모드',button('라이트','theme','light','aria-pressed="'+(state.theme==='light')+'"')+' '+button('다크','theme','dark','aria-pressed="'+(state.theme==='dark')+'"'))+card('컬러 테마','<label class="field">강조색<select id="accent">'+Object.keys(accent).map(x=>'<option '+(state.accent===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label>')+
+  card('백업','<p>기록은 이 브라우저에 저장돼요.</p><div class="actions">'+button('백업 다운로드','export')+'<label class="field">백업 불러오기 <input type="file" id="import" accept="application/json,.json"></label></div>')+card('GitHub 비공개 백업',cloudForm());
  }
  $('#app').innerHTML=html;
  if(page==='home'){paintDesk();paintTime()}
@@ -93,6 +126,7 @@ $('#entry-form').onsubmit=e=>{
  if(kind==='events'&&!fields.date){$('#form-error').textContent='날짜를 선택해 주세요.';return}
  const existing=state[kind].find(x=>x.id===id);
  const item={id:crypto.randomUUID(),done:null,days:[],date:today(),...existing,...fields};
+ if(kind==='log')reward(kind,item,item.date);
  if(existing) state[kind]=state[kind].map(x=>x.id===id?item:x);else state[kind].unshift(item);
  if(save())$('#editor').close();
  render();
@@ -107,7 +141,15 @@ document.addEventListener('click',e=>{
  if(action==='add')editor(value);
  if(action==='edit')editor(...value.split(':'));
  if(action==='date'){selected=new Date(value+'T00:00');month=new Date(selected);if(location.hash!=='#calendar')location.hash='calendar';else render()}
- if(action==='month'){month=new Date(month.getFullYear(),month.getMonth()+Number(value),1);selected=new Date(month);render()}
+ if(action==='view'){calendarView=value;render()}
+ if(action==='stats'){statsPeriod=Number(value);render()}
+ if(action==='theme'){state.theme=value;save();render()}
+ if(action==='month'){
+  if(calendarView==='month'){month=new Date(month.getFullYear(),month.getMonth()+Number(value),1);selected=new Date(month)}
+  else{selected.setDate(selected.getDate()+Number(value)*(calendarView==='week'?7:1));month=new Date(selected)}
+  render();
+ }
+ if(action==='cloud')runCloud(value);
  if(action==='delete'&&confirm('이 항목을 삭제할까요?')){state[edit.kind]=state[edit.kind].filter(x=>x.id!==edit.id);if(save())$('#editor').close();render()}
  if(action==='timer'){if(deadline){remaining=Math.max(0,Math.ceil((deadline-Date.now())/1000));deadline=0}else{if(!remaining)remaining=mode==='focus'?1500:300;deadline=Date.now()+remaining*1000}render()}
  if(action==='reset'||action==='mode'){if(action==='mode')mode=mode==='focus'?'rest':'focus';deadline=0;remaining=mode==='focus'?1500:300;render()}
@@ -115,18 +157,70 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',async e=>{
  const el=e.target,kind=el.dataset.check;
- if(kind){const item=state[kind].find(x=>x.id===el.dataset.id);if(!item)return;if(kind==='routine'){item.days=item.days.filter(d=>d!==today());if(el.checked)item.days.push(today())}else item.done=el.checked?today():null;save();render()}
+ if(kind){const item=state[kind].find(x=>x.id===el.dataset.id);if(!item)return;if(kind==='routine'){item.days=item.days.filter(d=>d!==today());if(el.checked)item.days.push(today())}else item.done=el.checked?today():null;if(el.checked)reward(kind,item);save();render()}
  if(el.id==='accent'){state.accent=el.value;save();render()}
  if(el.id==='import'&&el.files.length){
   try{
    const data=JSON.parse(await el.files[0].text());
-   const valid=['tasks','routine','events','log'].every(k=>Array.isArray(data[k])&&data[k].every(x=>x&&typeof x.id==='string'&&typeof x.title==='string'&&(k!=='routine'||Array.isArray(x.days))&&(k!=='events'||typeof x.time==='string')));
-   if(!valid)throw Error();
+   if(!validBackup(data))throw Error();
    if(confirm('현재 브라우저의 기록을 이 백업으로 교체할까요?')){state={...initial,...data};save();render()}
   }catch{alert('LIFE OS 백업 파일을 확인해 주세요.')}
   el.value='';
  }
 });
+let cloudRepo='', cloudToken='', cloudBusy=false;
+function cloudForm(){
+ return '<label class="field">저장소 (소유자/이름)<input id="cloud-repo" placeholder="이름/life-os-backup" value="'+esc(cloudRepo)+'"></label>'+
+ '<label class="field">저장소 접근 토큰<input id="cloud-token" type="password" autocomplete="off"></label>'+
+ '<p><small>토큰은 이 페이지를 열어둔 동안만 사용해요. 비공개 저장소 하나에만 Contents 읽기·쓰기 권한을 주세요.</small></p>'+
+ '<div class="actions">'+button('GitHub에 백업','cloud','push')+button('GitHub에서 복원','cloud','pull')+'</div><p role="status" id="cloud-status"></p>';
+}
+function validBackup(data){
+ return data && ['tasks','routine','events','log'].every(k=>Array.isArray(data[k])&&data[k].every(x=>
+ x&&typeof x.id==='string'&&typeof x.title==='string'&&(k!=='routine'||Array.isArray(x.days))&&
+ (k!=='events'||typeof x.time==='string'))) &&
+ (!data.rewards||(typeof data.rewards==='object'&&Object.values(data.rewards).every(x=>x&&Number.isFinite(x.xp)&&Number.isFinite(x.gold)&&typeof x.day==='string')));
+}
+async function runCloud(direction){
+ if(cloudBusy)return;
+ const status=$('#cloud-status');
+ cloudRepo=$('#cloud-repo').value.trim();
+ cloudToken=$('#cloud-token').value.trim()||cloudToken;
+ if(!/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(cloudRepo)||!cloudToken){status.textContent='저장소와 토큰을 입력해 주세요.';return}
+ cloudBusy=true;
+ status.textContent='비공개 저장소 확인 중…';
+ try{
+  const headers={Authorization:'Bearer '+cloudToken,Accept:'application/vnd.github+json'};
+  const base='https://api.github.com/repos/'+cloudRepo;
+  const repo=await fetch(base,{headers});
+  if(!repo.ok||!(await repo.json()).private)throw Error('접근 가능한 비공개 저장소를 입력해 주세요.');
+  const url=base+'/contents/life-os-backup.json';
+  const file=await fetch(url,{headers});
+  if(!file.ok&&file.status!==404)throw Error('백업 파일을 열 수 없어요.');
+  const current=file.ok?await file.json():null;
+  if(direction==='pull'){
+   if(!current)throw Error('아직 원격 백업이 없어요.');
+   const bytes=Uint8Array.from(atob(current.content),c=>c.charCodeAt(0));
+   const data=JSON.parse(new TextDecoder().decode(bytes));
+   if(!validBackup(data))throw Error('LIFE OS 백업 파일 형식을 확인해 주세요.');
+   if(!confirm('이 브라우저의 기록을 GitHub 백업으로 교체할까요?')){status.textContent='복원 취소';return}
+   state={...initial,...data};
+   if(!save())return;
+   render();
+   $('#cloud-status').textContent='복원했어요.';
+  }else{
+   if(current&&!confirm('GitHub에 있는 백업을 이 브라우저의 기록으로 교체할까요?')){status.textContent='백업 취소';return}
+   const bytes=new TextEncoder().encode(JSON.stringify(state));
+   if(bytes.length>800000)throw Error('백업이 너무 커요. 파일로 내보내 주세요.');
+   const content=btoa(Array.from(bytes,b=>String.fromCharCode(b)).join(''));
+   const saved=await fetch(url,{method:'PUT',headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify({message:'LIFE OS backup',content,...(current?{sha:current.sha}:{})})});
+   if(!saved.ok)throw Error(saved.status===409?'백업이 다른 곳에서 변경됐어요. 다시 확인해 주세요.':'GitHub에 저장하지 못했어요. 쓰기 권한을 확인해 주세요.');
+   status.textContent='백업했어요.';
+  }
+ }catch(error){status.textContent=error.message||'GitHub 연결을 확인해 주세요.'}
+ finally{cloudBusy=false}
+}
 function paintDesk(){
  const c=$('.hero canvas').getContext('2d');
  const r=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h)};
