@@ -1,5 +1,5 @@
 'use strict';
-const name='life-os-shell-v4';
+const name='life-os-shell-v5';
 const files=['./index.html','./style.css','./app.js','./manifest.webmanifest','./icon.svg'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(name).then(cache=>cache.addAll(files)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));

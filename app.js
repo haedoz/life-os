@@ -66,13 +66,14 @@ function reward(kind,item,day=today()){
 function growth(){
  const rewards=Object.values(state.rewards);
  const xp=rewards.reduce((n,x)=>n+x.xp,0);
- return '<p class="growth">Lv.'+(1+Math.floor(xp/100))+' · '+balance()+' 골드</p><progress value="'+xp%100+'" max="100" aria-label="성장 진행률"></progress><small>'+xp%100+' / 100 XP</small>';
+ return '<p class="growth">Lv. '+(1+Math.floor(xp/100))+'</p><span class="gold-badge">'+balance()+' 골드</span><progress value="'+xp%100+'" max="100" aria-label="성장 진행률"></progress><small>'+xp%100+' / 100 XP</small>';
 }
 let calendarView='month',statsPeriod=7;
 function calendarBody(){
  if(calendarView==='month')return calendar();
+ if(calendarView==='day')return dayTimeline();
  const start=new Date(selected);start.setDate(start.getDate()-start.getDay());
- const dates=calendarView==='day'?[selected]:Array.from({length:7},(_,i)=>{
+ const dates=Array.from({length:7},(_,i)=>{
   const d=new Date(start);d.setDate(d.getDate()+i);return d;
  });
  return '<div class="week">'+dates.map(d=>{
@@ -84,9 +85,60 @@ function calendarBody(){
 }
 function stats(){
  const end=new Date(),start=new Date(end);start.setDate(end.getDate()-statsPeriod+1);
- const records=Object.values(state.rewards).filter(x=>x.day>=dateKey(start)&&x.day<=today());
- return '<div class="actions">'+button('최근 7일','stats','7')+button('최근 30일','stats','30')+'</div><p>최근 '+statsPeriod+'일</p>'+
- Object.entries(names).map(([kind,label])=>'<p>'+label+' · '+records.filter(x=>x.kind===kind).length+'회</p>').join('');
+ const inRange=day=>day>=dateKey(start)&&day<=today();
+ const records=Object.values(state.rewards).filter(x=>inRange(x.day));
+ const actions=Object.entries(names).map(([kind,label])=>{
+  const count=kind==='routine'?state.routine.reduce((sum,x)=>sum+x.days.filter(inRange).length,0):
+   state[kind].filter(x=>inRange(kind==='log'?x.date:x.done)).length;
+  return '<div class="stat-tile"><span>'+label+'</span><strong>'+count+'</strong></div>';
+ }).join('');
+ return '<div class="segmented">'+[7,30].map(days=>button('최근 '+days+'일','stats',String(days),'aria-pressed="'+(statsPeriod===days)+'"')).join('')+'</div>'+
+  '<div class="stat-grid">'+actions+
+  '<div class="stat-tile"><span>획득 경험치</span><strong>'+records.reduce((n,x)=>n+x.xp,0)+'</strong></div>'+
+  '<div class="stat-tile"><span>획득 골드</span><strong>'+records.reduce((n,x)=>n+x.gold,0)+'</strong></div></div>';
+}
+let taskFilter='all', hourScale=48;
+const moods={bright:'좋음',calm:'평온',neutral:'보통',rough:'힘듦'};
+function taskPage(){
+ const items=state.tasks.filter(x=>taskFilter==='all'||(taskFilter==='open'?!x.done:!!x.done));
+ const groups=new Map();
+ for(const item of items){
+  const category=item.category||'개인';
+  if(!groups.has(category))groups.set(category,[]);
+  groups.get(category).push(item);
+ }
+ const filters=[['all','전체'],['open','미완료'],['done','완료']].map(([id,label])=>
+  button(label,'task-filter',id,'aria-pressed="'+(taskFilter===id)+'"')).join('');
+ const empty=taskFilter==='done'?'<p class="muted">완료한 할 일이 없어요.</p>':quickForm('개인');
+ return '<div class="segmented">'+filters+'</div>'+
+  ([...groups].map(([category,list])=>card('<span class="category">'+esc(category)+'</span>',
+   rows('tasks',list)+(taskFilter==='done'?'':quickForm(category)))).join('')||card('할 일',empty));
+}
+function journalPage(){
+ const entries=[...state.log].sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+ return entries.map(x=>{
+  const mood=Object.hasOwn(moods,x.mood)?'<small class="journal-mood">'+moods[x.mood]+'</small>':'';
+  const date=new Date(x.date+'T12:00:00');
+  const dateLabel=Number.isNaN(date.getTime())?x.date:new Intl.DateTimeFormat('ko',{month:'long',day:'numeric',weekday:'short'}).format(date);
+  return button('<span class="journal-meta"><time datetime="'+esc(x.date)+'">'+esc(dateLabel)+'</time>'+mood+'</span>'+
+   '<strong>'+esc(x.title)+'</strong><span class="journal-preview">'+esc(x.body)+'</span>'+
+   (x.tag?'<small>#'+esc(x.tag)+'</small>':''),'edit','log:'+x.id,'class="journal-entry"');
+ }).join('')||card('일기','<p class="muted">첫 일기를 써 보세요.</p>');
+}
+function dayTimeline(){
+ const day=dateKey(selected);
+ const events=state.events.filter(x=>x.date===day);
+ const timed=events.filter(x=>/^([01]\d|2[0-3]):[0-5]\d$/.test(x.time));
+ const untimed=events.filter(x=>!timed.includes(x));
+ const controls='<div class="timeline-tools"><span>시간표</span><div class="actions">'+
+  button('−','timeline-scale','-12','aria-label="시간표 축소"')+button('＋','timeline-scale','12','aria-label="시간표 확대"')+'</div></div>';
+ const hours=Array.from({length:24},(_,hour)=>'<div class="timeline-hour"><time>'+String(hour).padStart(2,'0')+':00</time><div>'+
+  timed.filter(x=>Number(x.time.slice(0,2))===hour).sort((a,b)=>a.time.localeCompare(b.time))
+   .map(x=>button('<time>'+esc(x.time)+'</time> '+esc(x.title),'edit','events:'+x.id,'class="timeline-event"')).join('')+
+  '</div></div>').join('');
+ return controls+(untimed.length?rows('events',untimed):'')+
+  '<div class="timeline" style="--hour-size:'+hourScale+'px">'+hours+'</div>'+
+  '<h2 class="timeline-tasks">이날 마감인 할 일</h2>'+rows('tasks',state.tasks.filter(x=>x.date===day));
 }
 function home(){
  const day=dateKey(selected);
@@ -113,7 +165,7 @@ function home(){
   '<p class="muted">할 일 '+done+' / '+items.length+' 완료</p></div><div class="actions">'+
   button('‹','home-week','-1','aria-label="이전 주"')+button('오늘','home-today')+button('›','home-week','1','aria-label="다음 주"')+'</div></section>'+
   '<div class="week-strip">'+strip+'</div>'+
-  '<section class="pet-card">'+pet()+'<div><h2>나의 블롭</h2>'+growth()+'</div></section>'+
+  '<section class="pet-card">'+pet()+'<div class="pet-details"><h2>나의 블롭</h2>'+growth()+'</div></section>'+
   card(day===today()?'오늘 일정':'선택한 날 일정',rows('events',state.events.filter(x=>x.date===day).sort((a,b)=>a.time.localeCompare(b.time)).map(x=>({...x,title:[x.time,x.title].filter(Boolean).join(' · ')}))),button('+','add','events','aria-label="일정 추가"'))+
   '<div class="section-title"><h2>할 일</h2>'+button('전체 보기','page','tasks')+'</div>'+tasks+
   card('루틴',routineGrid(),button('+','add','routine','aria-label="루틴 추가"'))+
@@ -131,8 +183,7 @@ function render(){
  document.documentElement.dataset.theme=state.theme;
  if(page==='home')html=home();
  else if(page==='tasks'){
-  const groups=Map.groupBy?Map.groupBy(state.tasks,x=>x.category||'미분류'):state.tasks.reduce((m,x)=>{const k=x.category||'미분류';if(!m.has(k))m.set(k,[]);m.get(k).push(x);return m},new Map());
-  html=title('할 일',add('tasks'))+([...groups].map(([name,items])=>card(esc(name),rows('tasks',items)+quickForm(name))).join('')||card('할 일',quickForm('개인')));
+  html=title('할 일',add('tasks'))+taskPage();
  }else if(page==='calendar'){
   html=title('캘린더',add('events'))+'<div class="actions">'+[['month','월'],['week','주'],['day','일']].map(([id,label])=>button(label,'view',id,'aria-pressed="'+(id===calendarView)+'"')).join('')+'</div>'+
   card(calendarView==='month'?month.getFullYear()+'년 '+(month.getMonth()+1)+'월':date,calendarBody(),button('‹','month','-1','aria-label="이전"')+button('›','month','1','aria-label="다음"'))+
@@ -141,7 +192,7 @@ function render(){
  }else if(page==='routine'){
   html=title('루틴',add('routine'))+card('오늘 '+state.routine.filter(x=>x.days.includes(today())).length+'/'+state.routine.length,routineGrid());
  }else if(page==='log'){
-  html=title('일기',button('＋ 쓰기','add','log'))+([...state.log].sort((a,b)=>String(b.date).localeCompare(String(a.date))).map(x=>button('<time>'+esc(x.date)+'</time><strong>'+esc(x.title)+'</strong><span>'+esc(x.body)+'</span>'+(x.tag?'<small>#'+esc(x.tag)+'</small>':''),'edit','log:'+x.id,'class="journal-entry"')).join('')||card('일기','<p class="muted">첫 일기를 써 보세요.</p>'));
+  html=title('일기',button('＋ 쓰기','add','log','class="primary"'))+journalPage();
  }else if(page==='shop'){
   html=title('상점','<small>'+balance()+' 골드</small>')+pet()+Object.entries(goods).map(([id,[label,price]])=>{
    const owned=state.owned.includes(id), equipped=state.equipped.includes(id);
@@ -166,7 +217,7 @@ function editor(kind,id,preset){
  $('#fields').innerHTML=field('title','제목','text',item.title)+
  (kind==='tasks'?field('category','분류','text',item.category)+field('date','마감일','date',item.date)+field('remind','시간 알림','time',item.remind)+'<label class="field">우선순위<select name="priority"><option value="normal">보통</option><option value="high" '+(item.priority==='high'?'selected':'')+'>높음</option></select></label>':'')+
  (kind==='events'?field('date','날짜','date',item.date||dateKey(selected))+field('time','시간','time',item.time):'')+
- (kind==='log'?field('date','날짜','date',item.date||dateKey(selected))+field('tag','태그','text',item.tag)+'<label class="field">내용<textarea name="body" rows="6">'+esc(item.body)+'</textarea></label>':'')+
+ (kind==='log'?field('date','날짜','date',item.date||dateKey(selected))+'<label class="field">오늘의 기분<select name="mood"><option value="">선택 안 함</option>'+Object.entries(moods).map(([id,label])=>'<option value="'+id+'" '+(item.mood===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+field('tag','태그','text',item.tag)+'<label class="field">내용<textarea name="body" rows="6">'+esc(item.body)+'</textarea></label>':'')+
  (id?button('삭제','delete'):'');
  $('#editor').classList.toggle('journal-editor',kind==='log');
  $('#editor').showModal();
@@ -178,10 +229,12 @@ $('#entry-form').onsubmit=e=>{
  fields.title=fields.title.trim();
  if(!fields.title){$('#form-error').textContent='제목을 입력해 주세요.';return}
  const {kind,id}=edit;
+ if(kind==='tasks'&&fields.remind&&!fields.date){$('#form-error').textContent='시간 알림을 받으려면 날짜를 선택해 주세요.';return}
  if(kind==='events'&&!fields.date){$('#form-error').textContent='날짜를 선택해 주세요.';return}
  const existing=state[kind].find(x=>x.id===id);
  const item={id:crypto.randomUUID(),done:null,days:[],date:today(),...existing,...fields};
- if(kind==='log')reward(kind,item,item.date);
+ if(kind==='log')reward(kind,item,item.date||today());
+ if(kind==='tasks'&&(existing?.date!==item.date||existing?.remind!==item.remind))delete item.alerted;
  if(existing) state[kind]=state[kind].map(x=>x.id===id?item:x);else state[kind].unshift(item);
  if(save())$('#editor').close();
  render();
@@ -216,6 +269,9 @@ document.addEventListener('click',e=>{
  if(action==='edit')editor(...value.split(':'));
  if(action==='date'){selected=new Date(value+'T00:00');month=new Date(selected);if(location.hash!=='#calendar')location.hash='calendar';else render()}
  if(action==='view'){calendarView=value;render()}
+ if(action==='task-filter'){taskFilter=value;render()}
+ if(action==='timeline-scale'){const scroll=$('.timeline').scrollTop;hourScale=Math.max(36,Math.min(108,hourScale+Number(value)));render();$('.timeline').scrollTop=scroll}
+
  if(action==='stats'){statsPeriod=Number(value);render()}
  if(action==='theme'){state.theme=value;save();render()}
  if(action==='month'){
